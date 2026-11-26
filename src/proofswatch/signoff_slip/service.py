@@ -6,6 +6,11 @@ import json
 
 from .control import accountable_plan, document_control
 from .contracts import BatchReceipt, LedgerCheck, POLICY_VERSION
+from ..swatch_rescan.baseline_handoff import (
+    baseline_correction_handoff,
+    correction_handoff,
+    handoff_evidence,
+)
 
 
 def canonical_json(content):
@@ -74,7 +79,7 @@ def reconciliation_evidence(receipt):
     return rows
 
 
-def sign_field_evidence(rows, allocation):
+def sign_field_evidence(rows, allocation, stamp=None):
     counts, spent = accountable_plan(rows, allocation.balance, allocation.capacity)
     if dict(counts) != dict(Counter(job.state for job in allocation.jobs)):
         raise ArithmeticError('展示单据和签发方案的处置统计不符')
@@ -82,7 +87,7 @@ def sign_field_evidence(rows, allocation):
     original = {job.key: job.cost for job in allocation.jobs if job.state == '已分派'}
     if selected != original:
         raise ArithmeticError('分派凭证与作业单互相矛盾')
-    return {'工位使用':spent, '执行业务单':document_control(rows)}
+    return {'工位使用':spent, '执行业务单':document_control(rows, stamp)}
 
 
 def intervention_summary(rows):

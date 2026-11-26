@@ -105,16 +105,21 @@ def calibrate_cell(source, oversight):
     return parameters,verified,output
 
 
-def execute(documents, capacity=12, mode='balanced', *, as_of=96):
+def execute(documents, capacity=12, mode='balanced', *, as_of=96,
+            previous=None, prior=None, old=None, corrected=None,
+            executed=None, completed=None, execution_status=None, statuses=None):
     intake, windows, state = worksheet(documents,as_of)
     features = feature_service.transform_windows(windows,state)
     kernel, fitted_calibration, (recent, shift) = calibrate_cell(features, state)
     evaluated = recent[1]
     scored, checked_live = shift
-    previous=monitor_service.fit_baseline(features.train,state.fingerprint)
-    drift=monitor_service.scan_current(previous,features.live,state.fingerprint)
+    supplier_baseline=monitor_service.fit_baseline(features.train,state.fingerprint)
+    drift=monitor_service.scan_current(supplier_baseline,features.live,state.fingerprint)
     coverage=monitor_service.coverage_by_group(features.calibration,features.live)
-    allocation=dispatch_service.plan_jobs(checked_live,drift.domain,capacity,mode)
+    allocation=dispatch_service.plan_jobs(
+        checked_live, drift.domain, capacity, mode,
+        paper_baseline=(*windows.train, *windows.calibration, *windows.replay),
+    )
     closed=audit_service.close_batch(documents,intake,windows,allocation,state.fingerprint,kernel.name,mode)
     performance=calibration_service.performance(evaluated)
     states = dict(closed.totals.states)
@@ -127,11 +132,31 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
     ]
     vectors = {item.key: item for item in features.live}
     row_list = rows_for(allocation, scored, vectors)
-    operating_rows = dispatch_service.operating_ledger(row_list)
+    for row in row_list:
+        if row['state'] == '已分派':
+            # 落款是岗位身份而不是批次哈希；凭证号仍在 signoff/run_id 中。
+            row['落款'] = '彩盒签样台 · 当班领班'
+            row['signoff'] = row['落款']
+            row['signed'] = True
+            row['signed_by'] = '当班领班'
+    historical_paper = (*windows.train, *windows.calibration, *windows.replay)
+    operating_rows = dispatch_service.operating_ledger(
+        row_list, historical_paper, signoff_stamp=closed.stamp,
+    )
+    handoff_old = previous if previous is not None else prior if prior is not None else old
+    handoff = dispatch_service.baseline_correction_handoff(
+        handoff_old if handoff_old is not None else allocation,
+        allocation,
+        executed=executed,
+        completed=completed,
+        execution_status=execution_status,
+        statuses=statuses,
+    )
+    handoff_rows = dispatch_service.handoff_evidence(handoff)
     overtime = calibration_service.boundary_diagnostics(evaluated, 0.51)
     sector = calibration_service.sector_replay(evaluated, 0.51)
     operating_shift = monitor_service.shop_floor_shift(features.train, features.live)
-    field_evidence = audit_service.sign_field_evidence(row_list, allocation)
+    field_evidence = audit_service.sign_field_evidence(row_list, allocation, closed.stamp)
     features_glance = feature_service.feature_evidence(state) + feature_service.measure_review(features)
     weight_rows = [{'量测': key, '取值': value} for key, value in kernel.evidence]
     ignored = [issue.evidence() for issue in intake.issues]
@@ -143,10 +168,14 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
         stage_at(4, f'{fitted_calibration.method} · {performance.status} · {performance.count} 条回放实绩', calibration_service.calibration_evidence(performance) + [overtime] + sector),
         stage_at(5, f'{drift.status} · {len(drift.domain)} 张单据需外推判读', monitor_service.shift_evidence(drift, coverage) + operating_shift),
         stage_at(6, f'本班占用 {allocation.capacity-allocation.balance} / {allocation.capacity} 个工位单位', dispatch_service.action_evidence(allocation) + dispatch_service.operating_group(checked_live, allocation)),
-        stage_at(7, f'处置凭证 {closed.stamp} · 额度守恒', audit_service.reconciliation_evidence(closed) + field_evidence['执行业务单']),
+        stage_at(7, f'处置凭证 {closed.stamp} · 额度守恒 · 基准更正交接', audit_service.reconciliation_evidence(closed) + field_evidence['执行业务单']),
     ]
     details[6]['operating_rows'] = operating_rows
     details[6]['operating_title'] = '色块复检安排'
+    details[7]['records'].extend(handoff_rows)
+    details[7]['handoff_rows'] = handoff_rows
+    details[7]['handoff_title'] = '基准更正交接'
+    details[7]['handoff'] = dict(handoff)
     points = [{'label': row['key'], 'value': row['estimate'], 'state': row['state'], 'zone': row['zone'],
                'upper': row['interval'], 'cost': row['cost']} for row in sorted(row_list, key=lambda row: row['key'])]
     def estimate(vector):
@@ -164,6 +193,8 @@ def execute(documents, capacity=12, mode='balanced', *, as_of=96):
               'policy_hash': closed.policy_hash, 'feature_stamp': state.fingerprint,
               'model': kernel.name, 'run_id': closed.stamp, 'object_name': DISPLAY['object_name'],
               'unit': DISPLAY['unit'], 'sections': details, 'flow_counts': list(states.items()),
+              'handoff': dict(handoff),
+              'handoff_rows': handoff_rows,
               'measures': {'cyan_shift': ('青版密度偏差', '0.01D'),
  'magenta_shift': ('品红密度偏差', '0.01D'),
  'register_um': ('套准偏差', 'μm'),

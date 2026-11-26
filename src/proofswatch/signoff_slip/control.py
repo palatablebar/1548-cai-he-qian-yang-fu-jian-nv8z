@@ -38,11 +38,19 @@ def register_signoff_slip(measurements, estimate):
     }
 
 
-def document_control(rows):
+def document_control(rows, stamp=None):
     register = []
     for row in rows:
         if row['state'] not in {'已分派', '暂停', '人工判读'}:
             continue
         note = register_signoff_slip(row['measurements'], row['estimate'])
-        register.append({'单号': row['key'], '区段': row['zone'], '处置': row['state'], **note})
+        item = {'单号': row['key'], '区段': row['zone'], '处置': row['state'], **note}
+        if row['state'] == '已分派':
+            item['落款'] = row.get('落款') or '彩盒签样台'
+            item['signoff'] = item['落款']
+            item['signed'] = True
+            if stamp:
+                item['凭证编号'] = stamp
+                item['stamp'] = stamp
+        register.append(item)
     return register

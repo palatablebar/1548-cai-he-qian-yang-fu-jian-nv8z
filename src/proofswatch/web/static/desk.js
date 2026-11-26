@@ -8,7 +8,7 @@ let currentBatch = null;
 const order = {key:'单号',zone:'作业区',estimate:'估计',interval:'估计区间',state:'处置',cost:'用量',reason:'原因码',evidence:'处理依据',drivers:'主要影响项',missing:'缺测量',hits:'命中规则'};
 const visibleOrder = ['key','zone','estimate','state','cost'];
 let ledger;
-let focus = 6;
+let focus = window.location.pathname.replace(/\/+$/, '').endsWith('/handoff') ? 7 : 6;
 let currentItem;
 
 function valueOf(item) {
@@ -122,6 +122,7 @@ function showDetail() {
     byId('detail-note').textContent = panel.summary;
     if (panel.operating_rows?.length) {
         const plan = node('details',undefined,'rejected');
+        plan.open = true;
         plan.append(node('summary',`${panel.operating_title} · ${panel.operating_rows.length} 条`));
         showTables(plan,panel.operating_rows,{linkKey:'关联单据',choose: record => {
             const ticket = ledger.rows.find(item => item.key === record['关联单据']);
@@ -129,7 +130,20 @@ function showDetail() {
         }});
         card.append(plan);
     }
-    showTables(card,panel.records);
+    if (panel.handoff_rows?.length) {
+        const handoff = node('details',undefined,'rejected');
+        handoff.open = true;
+        handoff.append(node('summary',`${panel.handoff_title || '基准更正交接'} · 留下 ${ledger.handoff?.['留下']?.length ?? 0} / 转入 ${ledger.handoff?.['转入']?.length ?? 0} / 作废 ${ledger.handoff?.['作废']?.length ?? 0}`));
+        showTables(handoff,panel.handoff_rows,{linkKey:'单号',choose: record => {
+            const ticket = ledger.rows.find(item => item.key === record['单号']);
+            if (ticket) inspect(ticket);
+        }});
+        card.append(handoff);
+    }
+    const genericRecords = panel.handoff_rows?.length
+        ? panel.records.filter(record => !Object.prototype.hasOwnProperty.call(record,'交接分类'))
+        : panel.records;
+    showTables(card,genericRecords);
     if (panel.errors.length > 0) {
         const rejected = node('details',undefined,'rejected');
         rejected.append(node('summary',`隔离 ${panel.errors.length} 条`));
